@@ -11299,15 +11299,6 @@
     "type": "crafting-material",
     "has-weights": false
   },
-  "Wither Relic": {
-    "api-name": "WITHER_RELIC",
-    "type": "auction-product",
-    "has-weights": false,
-    "crafting-materials": {
-      "Wither Catalyst": 8,
-      "Wither Artifact": 1
-    }
-  },
   "Treasure Talisman": {
     "api-name": "TREASURE_TALISMAN",
     "type": "crafting-material",
@@ -11319,14 +11310,6 @@
     "has-weights": false,
     "crafting-materials": {
       "Treasure Talisman": 8
-    }
-  },
-  "Treasure Artifact": {
-    "api-name": "TREASURE_ARTIFACT",
-    "type": "auction-product",
-    "has-weights": false,
-    "crafting-materials": {
-      "Treasure Ring": 9
     }
   },
   "Scare Fragment": {
@@ -11408,14 +11391,6 @@
     "api-name": "SCYTHE_BLADE",
     "type": "crafting-material",
     "has-weights": false
-  },
-  "Reaper Orb": {
-    "api-name": "REAPER_ORB",
-    "type": "auction-product",
-    "has-weights": false,
-    "crafting-materials": {
-      "Scythe Blade": 8
-    }
   },
   "Zombie Artifact": {
     "api-name": "ZOMBIE_ARTIFACT",
