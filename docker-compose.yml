@@ -5,10 +5,11 @@ services:
     user: "1000:1000"
     working_dir: /app
     volumes:
-      - ./:/app
+      - ./:/app:ro
+      - ./data:/app/data
     command: node server/http-server.js
     ports:
-      - "8000:8000"
+      - "100.120.40.56:8000:8000"
     environment:
       TZ: America/Denver
     restart: unless-stopped
@@ -19,7 +20,9 @@ services:
     user: "1000:1000"
     working_dir: /app
     volumes:
-      - ./:/app
+      - ./:/app:ro
+      - ./data:/app/data
+      - ./optimizer:/app/optimizer
     depends_on:
       - skyblock-flips
     command: sh -c "pip install --user -q -r optimizer/requirements.txt && python optimizer/main.py"
@@ -36,7 +39,9 @@ services:
     user: "1000:1000"
     working_dir: /app
     volumes:
-      - ./:/app
+      - ./:/app:ro
+      - ./data:/app/data
+      - ./optimizer:/app/optimizer
     depends_on:
       - skyblock-flips
     command: sh -c "pip install --user -q -r optimizer/requirements.txt && python optimizer/labeled_data_logger.py"
