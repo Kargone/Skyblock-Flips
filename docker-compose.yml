@@ -10,6 +10,7 @@ services:
     command: node server/http-server.js
     ports:
       - "100.120.40.56:8000:8000"
+      - "127.0.0.1:8000:8000"     # local tools (tools/*.js) use localhost
     environment:
       TZ: America/Denver
     restart: unless-stopped
