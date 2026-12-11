@@ -10140,7 +10140,7 @@
       "Glacial Fragment": 20
     }
   },
-  "Hunter Talisman": {
+  "Ethologist Talisman": {
     "api-name": "HUNTER_TALISMAN",
     "type": "auction-product",
     "has-weights": false,
@@ -10148,6 +10148,21 @@
       "Golden Tooth": 64,
       "Enchanted Rotten Flesh": 32
     }
+  },
+  "Ethologist Ring": {
+    "api-name": "HUNTER_RING",
+    "type": "auction-product",
+    "has-weights": false,
+    "crafting-materials": {
+      "Golden Tooth": 224,
+      "Ethologist Talisman": 32,
+      "Grizzly Salmon": 1
+    }
+  },
+  "Grizzly Salmon": {
+    "api-name": "GRIZZLY_BAIT",
+    "type": "crafting-material",
+    "has-weights": false
   },
   "Refined Diamond (forge)": {
     "api-name": "REFINED_DIAMOND",
