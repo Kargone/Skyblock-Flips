@@ -19,8 +19,12 @@
 //                             without "perks" counts as having every perk in the notes.
 //                             The server also records "perks", "minister" and
 //                             "minister-perk" for the terms it sees.
-//   mayor-price-history.json  prices of every product in mayor-info.json, sampled every
-//                             half hour and kept for two weeks, for the trend hints
+//   mayor-price-history.json  prices of every product in mayor-info.json, and of every
+//                             Bazaar material in an Auction Products recipe, sampled
+//                             every half hour and kept for two weeks, for the trend hints
+//
+// The materials' trends are also served on their own, from GET /api/material-trends,
+// for the mod's Crafting Materials window on the Auction House.
 //
 // It also owns the SkyBlock calendar (election end, Spooky Festival) so the mod and
 // the dashboard read one set of times instead of each doing the maths, and it sets
@@ -206,6 +210,39 @@ function watchedProducts(info) {
     return names;
 }
 
+// Every material an auction-product recipe ends up buying: the uncraftable leaves of
+// its recipe tree, walked through any craftable intermediates. Only those listed on
+// the Bazaar, since nothing else has a price history.
+function craftingMaterials() {
+    const names = new Set();
+    const walk = (name, path) => {
+        const entry = product_list[name];
+        const recipe = entry?.['crafting-materials'];
+        if (recipe && Object.keys(recipe).length > 0) {
+            if (path.has(name)) return;
+            path.add(name);
+            for (const material of Object.keys(recipe)) walk(material, path);
+            path.delete(name);
+            return;
+        }
+        const apiName = entry?.['api-name'];
+        if (apiName && marketData.bazaarProducts?.[apiName]) names.add(name);
+    };
+
+    for (const [name, entry] of Object.entries(product_list)) {
+        if (entry.type !== 'auction-product') continue;
+        for (const material of Object.keys(entry['crafting-materials'] || {})) walk(material, new Set([name]));
+    }
+    return names;
+}
+
+// Trends of every Auction Products recipe material, by product list name.
+export function getMaterialTrends() {
+    const trends = {};
+    for (const name of craftingMaterials()) trends[name] = trendOf(name);
+    return trends;
+}
+
 // Buy order and insta-buy price off the Bazaar. The reminders are about the Bazaar
 // only, so a product it does not list has no price.
 function priceOf(name) {
@@ -223,7 +260,10 @@ function samplePrices() {
     const now = Date.now();
     let sampled = false;
 
-    for (const name of watchedProducts(readMayorInfo())) {
+    const watched = watchedProducts(readMayorInfo());
+    for (const name of craftingMaterials()) watched.add(name);
+
+    for (const name of watched) {
         const samples = priceHistory[name] || (priceHistory[name] = []);
         const last = samples[samples.length - 1];
         if (last && now - last[0] < PRICE_SAMPLE_INTERVAL_MS) continue;

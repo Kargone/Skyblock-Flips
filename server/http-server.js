@@ -1,5 +1,5 @@
 import Main, { marketData, getVolumeStats, getTraderData, traderDataVersion, getBinLadders } from './backend.mjs';
-import { getMayorData } from './mayor.mjs';
+import { getMayorData, getMaterialTrends } from './mayor.mjs';
 import { toTradeMessage } from './trade-format.mjs';
 import http from 'node:http';
 import zlib from 'node:zlib';
@@ -64,6 +64,12 @@ let server = http.createServer(function (request, response) {
     if (request.url === '/api/mayor-data' && request.method === 'GET') {
         response.writeHead(200, { "Content-Type": "application/json" });
         response.end(JSON.stringify(getMayorData()));
+        return;
+    }
+
+    if (request.url === '/api/material-trends' && request.method === 'GET') {
+        response.writeHead(200, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(getMaterialTrends()));
         return;
     }
 
