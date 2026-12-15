@@ -21,7 +21,7 @@ function getAuctionFeeRate(price) {
 // The Skyblock Flips server. It is looked for on whichever computer served this page,
 // so the dashboard keeps working when the server moves to another machine on the
 // network; opened straight from disk (file://), it falls back to this computer.
-const API_BASE = `http://karsonserver:8000`;
+const API_BASE = `http://server:8000`;
 
 // Trader Data Dashboard
 class TraderDashboard {
@@ -1148,7 +1148,6 @@ class TraderDashboard {
 
         tbody.innerHTML = productEntries
             .sort((a, b) => (b[1]['total-profit-made'] || 0) - (a[1]['total-profit-made'] || 0))
-            .slice(0, 50) // Show top 50 products
             .map(([name, product]) => {
                 const profit = product['total-profit-made'] || 0;
                 const className = profit >= 0 ? 'profit-positive' : 'profit-negative';
