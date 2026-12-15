@@ -50,10 +50,19 @@ class TraderDashboard {
         this.fetchAndUpdateData();
         this.setupInvestmentDeletion();
 
-        setInterval(() => this.fetchAndUpdateData(), this.updateInterval);
+        this.pollTraderData();
         setInterval(() => this.fetchBazaarData(), this.bazaarUpdateInterval);
         setInterval(() => this.fetchAuctionData(), this.auctionUpdateInterval);
         setInterval(() => this.fetchMayorData(), this.mayorUpdateInterval);
+    }
+
+    // Polls trader data, starting the next request only once the last one is done.
+    // A fixed setInterval kept firing while slow responses were still downloading,
+    // so requests piled up and used every connection the browser allows to the
+    // server, which left the delete button's POST waiting behind them.
+    async pollTraderData() {
+        await this.fetchAndUpdateData();
+        setTimeout(() => this.pollTraderData(), this.updateInterval);
     }
 
     async fetchAndUpdateData() {
@@ -195,7 +204,7 @@ class TraderDashboard {
     }
 
     setupInvestmentDeletion() {
-        async function handleDeleteClick(event) {
+        const handleDeleteClick = async (event) => {
             const button = event.target.closest('.delete-investment-button');
             if (!button) return;
 
@@ -210,8 +219,9 @@ class TraderDashboard {
                 },
                 body: JSON.stringify({ type: 'chat', text: `xjk You removed ${amount}x ${itemName} from your inventory!` })
             });
-            const result = await response;
-            console.log(result.statusText);
+            console.log(response.statusText);
+            // Show the removal now instead of waiting for the next poll.
+            await this.fetchAndUpdateData();
         };
 
         document.getElementById('shorttermInvestmentsBody')?.addEventListener('click', handleDeleteClick);

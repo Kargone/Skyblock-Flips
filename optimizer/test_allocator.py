@@ -238,9 +238,9 @@ class MenuTests(unittest.TestCase):
         bazaar, info = {}, {}
         for api, (mb, bid, ask) in self.WORLD.items():
             bazaar[api] = {"buy_price": float(bid), "sell_price": float(ask)}
-            # Volume well above the 7k-bucket hard floor (60k) so these ranking
+            # Volume above every bucket's hard floor (max 100k) so these ranking
             # tests exercise bucket/margin logic, not the volume drop.
-            i = make_info(sell_vol=100_000, buy_vol=100_000); i["api_name"] = api
+            i = make_info(sell_vol=150_000, buy_vol=150_000); i["api_name"] = api
             info[api] = i
         return bazaar, info
 
@@ -359,7 +359,7 @@ class RankingTests(unittest.TestCase):
         # Same margin (4000), differ only in volume -> higher volume wins the tie.
         names, _ = self._order({
             "HV": (50_000, 54_000, 5_000_000, 5_000_000),
-            "HM": (50_000, 54_000, 60_000, 60_000),
+            "HM": (50_000, 54_000, 80_000, 80_000),
         })
         self.assertEqual(names, ["HV", "HM"])
 
@@ -372,13 +372,13 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(names, ["HM", "LV"])
 
     def test_large_volume_gap_outranks_modestly_higher_margin(self):
-        # margin 3000 * log10(1e7)=7 -> 21000 beats margin 4000 * log10(60k)=4.78 -> ~19.1k
+        # margin 3000 * log10(1e7)=7 -> 21000 beats margin 4000 * log10(80k)=4.9 -> ~19.6k
         names, orders = self._order({
-            "HM": (50_000, 54_000, 60_000, 60_000),        # margin 4000, low volume (at the 4k floor)
+            "HM": (50_000, 54_000, 80_000, 80_000),        # margin 4000, low volume (at the 4k floor)
             "HV": (50_000, 53_000, 10_000_000, 10_000_000),# margin 3000, huge volume
         })
         self.assertEqual(names, ["HV", "HM"])
-        # both still qualified (margin >= 2500 floor, volume >= the 4k bucket's 60k hard floor)
+        # both still qualified (margin >= 2500 floor, volume >= the 4k bucket's 80k hard floor)
         self.assertTrue(all(o["qualified"] for o in orders))
 
     def test_volume_and_rank_score_in_output(self):
@@ -595,7 +595,7 @@ class WhitelistTests(unittest.TestCase):
 
     def test_hard_volume_floor_per_bucket(self):
         self.assertEqual(A.HARD_VOLUME_FLOOR_BY_BUCKET,
-                         {7000: 100_000, 4000: 60_000, 2000: 40_000, 1000: 30_000, 500: 20_000})
+                         {7000: 100_000, 4000: 80_000, 2000: 40_000, 1000: 30_000, 500: 20_000})
 
     def test_7k_bucket_hard_dropped_below_volume_floor(self):
         self.assertEqual(self._cands("SEVENK", 99_999, 99_999), [])
@@ -611,17 +611,17 @@ class WhitelistTests(unittest.TestCase):
         self.assertEqual(cands[0].bucket, 7000)
 
     def test_4k_bucket_floor(self):
-        self.assertEqual(self._cands("BK", 59_999, 200_000), [])
-        self.assertEqual(len(self._cands("BK", 60_000, 60_000)), 1)
+        self.assertEqual(self._cands("BK", 79_999, 200_000), [])
+        self.assertEqual(len(self._cands("BK", 80_000, 80_000)), 1)
 
     def test_2k_bucket_floor(self):
         self.assertEqual(self._cands("NPC", 39_999, 200_000), [])
         self.assertEqual(len(self._cands("NPC", 40_000, 40_000)), 1)
 
     def test_off_formula_max_buy_uses_next_lower_bucket_floor(self):
-        # FOO max_buy 5000 sits between buckets -> uses the 4k floor (60k).
-        self.assertEqual(self._cands("FOO", 59_999, 200_000), [])
-        self.assertEqual(len(self._cands("FOO", 60_000, 60_000)), 1)
+        # FOO max_buy 5000 sits between buckets -> uses the 4k floor (80k).
+        self.assertEqual(self._cands("FOO", 79_999, 200_000), [])
+        self.assertEqual(len(self._cands("FOO", 80_000, 80_000)), 1)
         # BAR max_buy 400 is below the smallest bucket -> uses the 500 floor (20k).
         self.assertEqual(self._cands("BAR", 19_999, 200_000), [])
         self.assertEqual(len(self._cands("BAR", 20_000, 20_000)), 1)

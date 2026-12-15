@@ -1,7 +1,8 @@
-import Main, { marketData, getVolumeStats, getTraderData, getBinLadders } from './backend.mjs';
+import Main, { marketData, getVolumeStats, getTraderData, traderDataVersion, getBinLadders } from './backend.mjs';
 import { getMayorData } from './mayor.mjs';
 import { toTradeMessage } from './trade-format.mjs';
 import http from 'node:http';
+import zlib from 'node:zlib';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,9 +25,24 @@ let server = http.createServer(function (request, response) {
     // API endpoint for trader data
     if (request.url === '/api/trader-data' && request.method === 'GET') {
         // Served from memory so a trade from the mod shows up as soon as it is
-        // processed, not after the next save to trader-data.json.
-        response.writeHead(200, { "Content-Type": "application/json" });
-        response.end(JSON.stringify(getTraderData()));
+        // processed, not after the next save to trader-data.json. The dashboard
+        // polls this every ~500ms and the body is over a megabyte, so it is
+        // serialized and gzipped once per change, and a poll that already has the
+        // current version gets an empty 304 instead of the whole thing again.
+        const body = traderDataBody();
+        const headers = { "Content-Type": "application/json", "ETag": body.etag, "Cache-Control": "no-cache" };
+        if (request.headers['if-none-match'] === body.etag) {
+            response.writeHead(304, headers);
+            response.end();
+            return;
+        }
+        if (/\bgzip\b/.test(request.headers['accept-encoding'] || '')) {
+            response.writeHead(200, { ...headers, "Content-Encoding": "gzip", "Vary": "Accept-Encoding" });
+            response.end(body.gzip);
+        } else {
+            response.writeHead(200, headers);
+            response.end(body.json);
+        }
         return;
     }
 
@@ -108,6 +124,8 @@ let server = http.createServer(function (request, response) {
                 data = JSON.parse(Buffer.concat(chunks).toString());
             } catch (error) {
                 console.error('Could not parse a POSTed trade message, it was not processed:', error.message);
+                response.writeHead(400, { "Content-Type": "text/plain" });
+                response.end("could not parse POST body.");
                 return;
             }
 
@@ -128,6 +146,11 @@ let server = http.createServer(function (request, response) {
                 main.submitTrade(message);
             }
 
+            // Answered once the trades are processed, so a client that reloads
+            // trader data right after (the dashboard's delete button) sees the change.
+            response.writeHead(200, { "Content-Type": "text/plain" });
+            response.end("received POST request.");
+
             fs.writeFile(
                 path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'data', 'pastTradesLogs.json'), 
                 JSON.stringify(pastTradesLogs, null, 2), 
@@ -138,15 +161,32 @@ let server = http.createServer(function (request, response) {
                 }
             );
         });
-        
-        response.writeHead(200, { "Content-Type": "text/plain" });
-        response.end("received POST request.");
     }
     else {
         response.writeHead(404, { "Content-Type": "text/plain" });
         response.end("Undefined request.");
     }
 });
+
+// Cached /api/trader-data body, rebuilt when trader data changes. It is also
+// rebuilt after TRADER_DATA_MAX_AGE_MS so a change that somehow skipped the
+// version bump still reaches the dashboard within a few seconds.
+const TRADER_DATA_MAX_AGE_MS = 5000;
+let traderDataCache = null;
+function traderDataBody() {
+    const version = traderDataVersion();
+    const now = Date.now();
+    if (!traderDataCache || traderDataCache.version !== version || now - traderDataCache.builtAt > TRADER_DATA_MAX_AGE_MS) {
+        const json = Buffer.from(JSON.stringify(getTraderData()));
+        const etag = `"${version}-${json.length}-${now}"`;
+        // A rebuild with nothing changed keeps the old ETag, so polls stay 304s.
+        const unchanged = traderDataCache && traderDataCache.json.equals(json);
+        traderDataCache = unchanged
+            ? { ...traderDataCache, version, builtAt: now }
+            : { version, builtAt: now, json, gzip: zlib.gzipSync(json, { level: 6 }), etag };
+    }
+    return traderDataCache;
+}
 
 let pastTradesLogs = [];
 

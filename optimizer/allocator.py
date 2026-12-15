@@ -59,7 +59,7 @@ MAX_BUY_FLIP_SPREAD = 2.0        # demote if sell_price > 2x buy_price
 # Bigger orders need deeper books. Calibrated against the user's resolved buys in
 # trade-outcomes: below these levels the median order filled only ~5-12% in the
 # ~8h window (e.g. 4k bucket at 20-60k volume, 7k bucket under 60k).
-HARD_VOLUME_FLOOR_BY_BUCKET = {7000: 100_000, 4000: 60_000, 2000: 40_000, 1000: 30_000, 500: 20_000}
+HARD_VOLUME_FLOOR_BY_BUCKET = {7000: 100_000, 4000: 80_000, 2000: 40_000, 1000: 30_000, 500: 20_000}
 
 
 def hard_volume_floor(max_buy):

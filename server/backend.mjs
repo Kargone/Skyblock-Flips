@@ -93,12 +93,21 @@ export function getTraderData() {
     return trader_data;
 }
 
+// Bumped whenever trader_data changes (every change ends in saveTraderData, plus a
+// rollback after a failed trade), so the HTTP server can reuse its serialized copy
+// instead of re-stringifying ~1.3MB on every dashboard poll.
+let traderDataVersionCounter = 0;
+export function traderDataVersion() {
+    return traderDataVersionCounter;
+}
+
 // Saves run one at a time since they share the temp file; a save asked for while
 // one is running is done once it finishes, with whatever trader_data is by then.
 let traderDataSaving = false;
 let traderDataSaveQueued = false;
 
 export function saveTraderData() {
+    traderDataVersionCounter++;
     if (traderDataSaving) {
         traderDataSaveQueued = true;
         return;
@@ -242,6 +251,7 @@ class Main extends EventEmitter {
                 saveTraderData();
             } catch (error) {
                 trader_data = before;
+                traderDataVersionCounter++;
                 consoleWarn(`Error processing trade message, nothing was changed: ${error}`);
             }
         });
