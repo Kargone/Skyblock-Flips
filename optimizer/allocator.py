@@ -50,19 +50,30 @@ def max_buy_order_size(info):
 
 # A buy-flip is only real if the order book has two-sided depth: you can acquire it
 # now AND offload it in ~8h. Thin/broken books show up as an implausible spread (a
-# floor buy price against a huge sell price) and little or no volume on either side.
-# The volume floor sits below the 5th percentile of the user's real flips. Both
-# demote (not drop) a whitelisted buy.
+# floor buy price against a huge sell price) - that demotes (not drops).
 MAX_BUY_FLIP_SPREAD = 2.0        # demote if sell_price > 2x buy_price
-MIN_FLIP_VOLUME_7D = 20_000      # both bought_volume_7_day and sell_volume_7_day must exceed this
 
-# HARD per-bucket 7-day-volume floor, as opposed to the soft MIN_FLIP_VOLUME_7D
-# demote above: a product in a floored bucket whose volume is under the floor on
-# EITHER side is dropped entirely, never recommended. The 7k bucket (bid <25k) is
-# bought in big 7,000-unit orders, so a thin book - low-volume shards and the like -
-# simply won't fill one, hence a drop rather than a tail demote. Pricier buckets
-# place much smaller orders and keep only the soft floor.
-HARD_VOLUME_FLOOR_BY_BUCKET = {7000: 60_000}
+# HARD per-bucket 7-day-volume floor: a whitelisted product whose volume is under
+# its bucket's floor on EITHER side (buy or sell - the thinner side binds, since a
+# flip needs both to get in and to get out) is dropped entirely, never recommended.
+# Bigger orders need deeper books. Calibrated against the user's resolved buys in
+# trade-outcomes: below these levels the median order filled only ~5-12% in the
+# ~8h window (e.g. 4k bucket at 20-60k volume, 7k bucket under 60k).
+HARD_VOLUME_FLOOR_BY_BUCKET = {7000: 100_000, 4000: 60_000, 2000: 40_000, 1000: 30_000, 500: 20_000}
+
+
+def hard_volume_floor(max_buy):
+    """Floor for a max_buy. An off-formula max_buy (hand override like 5000) uses the
+    floor of the next bucket down; one below the smallest bucket uses its floor."""
+    lower = [b for b in HARD_VOLUME_FLOOR_BY_BUCKET if b <= max_buy]
+    bucket = max(lower) if lower else min(HARD_VOLUME_FLOOR_BY_BUCKET)
+    return HARD_VOLUME_FLOOR_BY_BUCKET[bucket]
+
+
+# Volume-spike (bubble) guard: when the last 24h traded volume on either side runs
+# at this multiple of the 7-day daily average, something is moving the product (an
+# update, mayor perk, manipulation) and the price is likely to snap back. Demotes.
+VOLUME_SPIKE_RATIO = 3.0
 
 # --- Buys-only whitelist policy (soft-ranked) -------------------------------
 # These thresholds are SOFT: a product that fails is demoted to the tail of its
@@ -79,7 +90,7 @@ NPC_FLOOR_MARGIN = 2500
 # "NPC-floor" = current bid within this band of the item's npc_sell_price.
 NPC_FLOOR_BAND = (0.80, 1.15)
 # Book-sanity: demote when the current bid or ask is more than this far from its
-# 7-day average (dislocated book -> the order likely won't fill as priced).
+# 7-day median (price_history) (dislocated book -> the order likely won't fill as priced).
 BOOK_SANITY_TOLERANCE = 0.30
 
 
@@ -122,12 +133,9 @@ def build_buy_candidates(product_name, info, prices, bazaar_fee, time_between_tr
     bid, ask = prices["buy_price"], prices["sell_price"]
     if bid <= 0 or ask <= 0:
         return []                                   # no usable price
-    # Hard volume floor (e.g. the 7k bucket): a big buy order on a thin book won't
-    # fill, so drop - not just demote - any product in a floored bucket whose 7-day
-    # volume is under the floor on either the buy or sell side.
-    hard_floor = HARD_VOLUME_FLOOR_BY_BUCKET.get(mb)
-    if hard_floor is not None and (info["bought_volume_7_day"] < hard_floor
-                                   or info["sell_volume_7_day"] < hard_floor):
+    # Hard per-bucket volume floor: an order on a book too thin for its size won't
+    # fill, so drop - not just demote - when either side is under the floor.
+    if min(info["bought_volume_7_day"], info["sell_volume_7_day"]) < hard_volume_floor(mb):
         return []
     # Size to the configured amount, but never exceed the per-order item cap (256
     # for unstackable items, 71,680 for stackables).
@@ -153,8 +161,8 @@ def build_buy_candidates(product_name, info, prices, bazaar_fee, time_between_tr
         reasons.append("ask_off")       # NPC-floor items skip the ask-side check
     if ask > MAX_BUY_FLIP_SPREAD * bid:
         reasons.append("spread")
-    if info["bought_volume_7_day"] < MIN_FLIP_VOLUME_7D or info["sell_volume_7_day"] < MIN_FLIP_VOLUME_7D:
-        reasons.append("thin")
+    if _volume_spiking(info):
+        reasons.append("vol_spike")
 
     expected_fill = (fill_model.expected_fill("buy", info["bought_volume_7_day"], cap_qty=qty,
                      horizon_hours=time_between_trades_hours) if fill_model.available() else qty)
@@ -170,6 +178,17 @@ def build_buy_candidates(product_name, info, prices, bazaar_fee, time_between_tr
         qualified=not reasons, margin=margin, npc_floor=npc_floor, bucket=mb, disqualify=tuple(reasons),
         buy_price=bid, sell_price=ask, volume=volume,
     )]
+
+
+def _volume_spiking(info):
+    """True when either side's 24h volume is VOLUME_SPIKE_RATIO x its 7-day daily
+    average. Missing 24h data is never a spike."""
+    for v24, v7 in (("sell_volume_24_hour", "sell_volume_7_day"),
+                    ("bought_volume_24_hour", "bought_volume_7_day")):
+        day, week = info.get(v24), info.get(v7)
+        if day and week and day >= VOLUME_SPIKE_RATIO * week / 7:
+            return True
+    return False
 
 
 def build_all_candidates(bazaar_data, all_product_information, bazaar_fee,

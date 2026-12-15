@@ -40,7 +40,7 @@ KNOWN_MODEL = {
 }
 
 
-def make_info(sell_vol=50_000, buy_vol=50_000, stack=64):  # default above the buy-flip liquidity floor
+def make_info(sell_vol=150_000, buy_vol=150_000, stack=64):  # default above every bucket's hard volume floor
     return {
         "sell_volume_7_day": sell_vol, "bought_volume_7_day": buy_vol, "max_stack_size": stack,
     }
@@ -359,7 +359,7 @@ class RankingTests(unittest.TestCase):
         # Same margin (4000), differ only in volume -> higher volume wins the tie.
         names, _ = self._order({
             "HV": (50_000, 54_000, 5_000_000, 5_000_000),
-            "HM": (50_000, 54_000, 25_000, 25_000),
+            "HM": (50_000, 54_000, 60_000, 60_000),
         })
         self.assertEqual(names, ["HV", "HM"])
 
@@ -372,13 +372,13 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(names, ["HM", "LV"])
 
     def test_large_volume_gap_outranks_modestly_higher_margin(self):
-        # margin 3000 * log10(1e7)=7 -> 21000 beats margin 4000 * log10(25k)=4.4 -> ~17.6k
+        # margin 3000 * log10(1e7)=7 -> 21000 beats margin 4000 * log10(60k)=4.78 -> ~19.1k
         names, orders = self._order({
-            "HM": (50_000, 54_000, 25_000, 25_000),        # margin 4000, low volume
+            "HM": (50_000, 54_000, 60_000, 60_000),        # margin 4000, low volume (at the 4k floor)
             "HV": (50_000, 53_000, 10_000_000, 10_000_000),# margin 3000, huge volume
         })
         self.assertEqual(names, ["HV", "HM"])
-        # both still qualified (margin >= 2500 floor, volume >= 20k soft floor)
+        # both still qualified (margin >= 2500 floor, volume >= the 4k bucket's 60k hard floor)
         self.assertTrue(all(o["qualified"] for o in orders))
 
     def test_volume_and_rank_score_in_output(self):
@@ -503,6 +503,19 @@ class PriceHistoryTests(unittest.TestCase):
         self.assertAlmostEqual(price_history.baseline_ask("FOO"), 100.0)
         self.assertAlmostEqual(price_history.baseline_bid("FOO"), 90.0)   # bid = [1]
 
+    def test_baseline_window_is_seven_days(self):
+        # 15-min cadence -> 7 days = 672 samples.
+        self.assertEqual(price_history.RECENT_SAMPLES, 672)
+
+    def test_day_long_bubble_does_not_drag_baseline(self):
+        # 6 days at 100, then a full day (96 samples) at 150. A ~2-day median
+        # would sit at 150 and miss the bubble; the 7-day median stays at 100.
+        rows = [{"t": i, "p": {"FOO": [100.0, 90.0]}} for i in range(576)]
+        rows += [{"t": 576 + i, "p": {"FOO": [150.0, 140.0]}} for i in range(96)]
+        self._write(rows)
+        self.assertAlmostEqual(price_history.baseline_ask("FOO"), 100.0)
+        self.assertAlmostEqual(price_history.baseline_bid("FOO"), 90.0)
+
     def test_too_little_history_returns_none(self):
         self._write([{"t": i, "p": {"FOO": [100.0, 90.0]}} for i in range(5)])  # < MIN_SAMPLES
         self.assertIsNone(price_history.baseline_ask("FOO"))
@@ -573,37 +586,68 @@ class WhitelistTests(unittest.TestCase):
         cands = A.build_buy_candidates("P", info, prices, 0.0, time_between_trades_hours=8)
         self.assertEqual(cands[0].quantity, 256)
 
-    def test_7k_bucket_hard_dropped_below_volume_floor(self):
-        # 7k bucket, both volumes under 60k -> dropped entirely (not demoted).
+    def _cands(self, api, sell_vol, buy_vol, **extra):
         prices = {"sell_price": 1000.0, "buy_price": 600.0}
-        info = make_info(sell_vol=50_000, buy_vol=50_000)
-        info["api_name"] = "SEVENK"
-        self.assertEqual(A.build_buy_candidates("P", info, prices, 0.0, time_between_trades_hours=8), [])
+        info = make_info(sell_vol=sell_vol, buy_vol=buy_vol)
+        info.update(extra)
+        info["api_name"] = api
+        return A.build_buy_candidates("P", info, prices, 0.0, time_between_trades_hours=8)
 
-    def test_7k_bucket_hard_dropped_if_one_side_below_floor(self):
-        # Either side under 60k drops it (both must clear the floor).
-        prices = {"sell_price": 1000.0, "buy_price": 600.0}
-        info = make_info(sell_vol=59_999, buy_vol=5_000_000)
-        info["api_name"] = "SEVENK"
-        self.assertEqual(A.build_buy_candidates("P", info, prices, 0.0, time_between_trades_hours=8), [])
+    def test_hard_volume_floor_per_bucket(self):
+        self.assertEqual(A.HARD_VOLUME_FLOOR_BY_BUCKET,
+                         {7000: 100_000, 4000: 60_000, 2000: 40_000, 1000: 30_000, 500: 20_000})
+
+    def test_7k_bucket_hard_dropped_below_volume_floor(self):
+        self.assertEqual(self._cands("SEVENK", 99_999, 99_999), [])
+
+    def test_hard_dropped_if_one_side_below_floor(self):
+        # Either side under the floor drops it (the thinner side binds).
+        self.assertEqual(self._cands("SEVENK", 99_999, 5_000_000), [])
+        self.assertEqual(self._cands("SEVENK", 5_000_000, 99_999), [])
 
     def test_7k_bucket_kept_at_or_above_volume_floor(self):
-        # 7k bucket, both volumes >= 60k -> emitted as normal.
-        prices = {"sell_price": 1000.0, "buy_price": 600.0}
-        info = make_info(sell_vol=60_000, buy_vol=60_000)
-        info["api_name"] = "SEVENK"
-        cands = A.build_buy_candidates("P", info, prices, 0.0, time_between_trades_hours=8)
+        cands = self._cands("SEVENK", 100_000, 100_000)
         self.assertEqual(len(cands), 1)
         self.assertEqual(cands[0].bucket, 7000)
 
-    def test_hard_volume_floor_only_applies_to_7k_bucket(self):
-        # A 5k-bucket product under 60k volume is NOT dropped (soft floor still
-        # demotes at 20k, but the item is emitted). Proves the hard floor is 7k-only.
-        prices = {"sell_price": 1000.0, "buy_price": 600.0}
-        info = make_info(sell_vol=25_000, buy_vol=25_000)
-        info["api_name"] = "FOO"
-        cands = A.build_buy_candidates("P", info, prices, 0.0, time_between_trades_hours=8)
-        self.assertEqual(len(cands), 1)   # emitted (not dropped) despite <60k volume
+    def test_4k_bucket_floor(self):
+        self.assertEqual(self._cands("BK", 59_999, 200_000), [])
+        self.assertEqual(len(self._cands("BK", 60_000, 60_000)), 1)
+
+    def test_2k_bucket_floor(self):
+        self.assertEqual(self._cands("NPC", 39_999, 200_000), [])
+        self.assertEqual(len(self._cands("NPC", 40_000, 40_000)), 1)
+
+    def test_off_formula_max_buy_uses_next_lower_bucket_floor(self):
+        # FOO max_buy 5000 sits between buckets -> uses the 4k floor (60k).
+        self.assertEqual(self._cands("FOO", 59_999, 200_000), [])
+        self.assertEqual(len(self._cands("FOO", 60_000, 60_000)), 1)
+        # BAR max_buy 400 is below the smallest bucket -> uses the 500 floor (20k).
+        self.assertEqual(self._cands("BAR", 19_999, 200_000), [])
+        self.assertEqual(len(self._cands("BAR", 20_000, 20_000)), 1)
+
+    def test_no_thin_soft_demote_anymore(self):
+        # Every bucket now has a hard floor, so a kept product is never tagged "thin".
+        c = self._cands("BAR", 20_000, 20_000)[0]
+        self.assertNotIn("thin", c.disqualify)
+
+    def test_volume_spike_demotes(self):
+        # 24h volume at 3x+ the 7-day daily average on either side -> "vol_spike".
+        c = self._cands("FOO", 140_000, 140_000,
+                        sell_volume_24_hour=60_000, bought_volume_24_hour=20_000)[0]
+        self.assertIn("vol_spike", c.disqualify)
+        self.assertFalse(c.qualified)
+        c = self._cands("FOO", 140_000, 140_000,
+                        sell_volume_24_hour=20_000, bought_volume_24_hour=60_000)[0]
+        self.assertIn("vol_spike", c.disqualify)
+
+    def test_normal_24h_volume_not_spike(self):
+        c = self._cands("FOO", 140_000, 140_000,
+                        sell_volume_24_hour=59_000, bought_volume_24_hour=20_000)[0]
+        self.assertNotIn("vol_spike", c.disqualify)
+
+    def test_missing_24h_volume_not_spike(self):
+        self.assertNotIn("vol_spike", self._cands("FOO", 140_000, 140_000)[0].disqualify)
 
     def test_empty_whitelist_is_inactive(self):
         self._tmp.write_text(json.dumps({"buy_whitelist": {}}), encoding="utf-8")

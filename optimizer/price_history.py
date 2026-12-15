@@ -24,9 +24,10 @@ from statistics import median
 
 _PATH = pathlib.Path(__file__).parent.parent / "data" / "price-history.jsonl"
 
-# How many trailing samples define "recent" (15-min cadence -> 192 = ~2 days).
-# A median over this window reflects the current regime without chasing a spike.
-RECENT_SAMPLES = 192
+# How many trailing samples define "recent" (15-min cadence -> 672 = 7 days).
+# A median over this window ignores spikes AND day-long bubbles: a run-up that
+# lasts 1-2 days would drag a ~2-day median up with it and stop being flagged.
+RECENT_SAMPLES = 672
 # Need at least this many samples for a product before trusting a baseline, so a
 # brand-new / thinly-recorded product isn't filtered on noise.
 MIN_SAMPLES = 24  # ~6 hours
